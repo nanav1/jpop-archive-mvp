@@ -1,6 +1,8 @@
 package com.sisait.springbootmvp.controller;
 
 import com.sisait.springbootmvp.service.ArtistApiService;
+import com.sisait.springbootmvp.service.SetlistApiService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.HttpServerErrorException;
@@ -12,29 +14,49 @@ import java.util.Map;
 @RestController
 @CrossOrigin(origins = "*")
 public class ArtistApiController {
-
+    //생성자 주입
     private final ArtistApiService artistApiService;
 
-    public ArtistApiController(ArtistApiService artistApiService){
+    private final SetlistApiService setlistApiService;
+
+    public ArtistApiController(
+            ArtistApiService artistApiService,
+            SetlistApiService setlistApiService
+    ) {
         this.artistApiService = artistApiService;
+        this.setlistApiService = setlistApiService;
     }
 
     @GetMapping("/api/artists")
+    // 프론트의 검색 요청을 받아                                ↓검색어를 Service에 전달
     public ResponseEntity<?> searchArtists(@RequestParam String query){
 
-        try{
-            return ResponseEntity.ok(
-                    artistApiService.searchArtists(query)
-            );
-        }catch (HttpServerErrorException.ServiceUnavailable e){
-
-            return ResponseEntity.status(503)
-                    .body(Map.of(
-                            "error",
-                            "서버 응답 없음"
-                    ));
+        if(query.isBlank()){
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "검색어 입력하세여"));
         }
+
+            return ResponseEntity.ok(
+                    artistApiService.searchArtists(query));
     }
+
+    @GetMapping("/api/recordings")
+    public ResponseEntity<?> searchRecordings(@RequestParam String query) {
+        if (query.isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "검색어를 입력해 주세요."));
+        }
+        return ResponseEntity.ok(artistApiService.searchRecordings(query));
+    }
+
+    @GetMapping("/api/search")
+    public ResponseEntity<?> search(@RequestParam String query) {
+        if (query.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "검색어를 입력해 주세요."));
+        }
+        return ResponseEntity.ok(artistApiService.search(query.strip()));
+    }
+
 
     @GetMapping("/api/artists/{mbid}/release-groups")
     public ResponseEntity<?> getReleaseGroups(@PathVariable String mbid){
@@ -66,5 +88,17 @@ public class ArtistApiController {
     @GetMapping("/api/releases/{mbid}/tracks/summary")
     public ResponseEntity<?> getReleaseTracksSummaries(@PathVariable String mbid){
         return ResponseEntity.ok(artistApiService.getReleaseTrackSummaries(mbid));
+    }
+
+    @ExceptionHandler(HttpServerErrorException.ServiceUnavailable.class)
+    public ResponseEntity<Map<String, String>> handleMusicBrainzUnavailable() {
+        return ResponseEntity.status(503)
+                .body(Map.of("error", "서버 응답 없음"));
+    }
+    @GetMapping("/api/artists/{mbid}/setlists")
+    public ResponseEntity<String> getArtistSetlists(@PathVariable String mbid) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(setlistApiService.getArtistSetlists(mbid));
     }
 }
