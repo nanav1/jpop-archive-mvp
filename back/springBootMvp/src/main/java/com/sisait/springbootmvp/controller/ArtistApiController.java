@@ -10,6 +10,7 @@ import org.springframework.web.client.RestClient;
 
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @CrossOrigin(origins = "*")
@@ -100,5 +101,10 @@ public class ArtistApiController {
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(setlistApiService.getArtistSetlists(mbid));
+    }
+
+    @GetMapping("/api/artists/{mbid}/spotify-link")
+    public Map<String, String> getSpotifyLink(@PathVariable UUID mbid) {
+        return artistApiService.getSpotifyLink(mbid);
     }
 }

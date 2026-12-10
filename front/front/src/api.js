@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 const API = (import.meta.env.VITE_API_URL || "http://localhost:8085").replace(/\/$/, "");
-async function getJson(path, signal) {
+export async function getJson(path, signal) {
   const url = API + path;
   console.info("[MVP API 요청]", { method: "GET", url, params: Object.fromEntries(new URL(url).searchParams) });
   const timeout = AbortSignal.timeout(30000);

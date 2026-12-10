@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useApi } from "./api";
+import { getJson, useApi } from "./api";
 import "./App.css";
 
 const searchTypes = {
@@ -12,6 +12,64 @@ const normalize = (value) => (value ?? "").normalize("NFKC").toLowerCase().repla
 const cover = (id) => id && `https://coverartarchive.org/release-group/${id}/front-250`;
 const href = (type, id, artistId) => `#/${type}/${encodeURIComponent(id)}${artistId ? "/" + encodeURIComponent(artistId) : ""}`;
 const artistPath = (id) => `/api/artists/${encodeURIComponent(id)}`;
+
+const artistPhotos = new Map();
+const ARTIST_PHOTO_LIMIT = 5;
+const ARTIST_PHOTO_TTL_MS = 180000;
+let artistPhotoQueue = Promise.resolve();
+let spotifyPausedUntil = 0;
+
+function loadArtistPhoto(mbid) {
+  const cached = artistPhotos.get(mbid);
+  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+
+  // 목록과 상세가 진행 중인 조회도 공유한다. 백엔드 요청은 한 번에 하나만 보낸다.
+  const entry = { expiresAt: Infinity };
+  entry.promise = artistPhotoQueue.then(async () => {
+    if (Date.now() < spotifyPausedUntil) {
+      entry.expiresAt = spotifyPausedUntil;
+      return null;
+    }
+    const { spotifyUrl } = await getJson(artistPath(mbid) + "/spotify-link");
+    if (!spotifyUrl) return null;
+
+    const url = `https://open.spotify.com/oembed?${new URLSearchParams({ url: spotifyUrl })}`;
+    console.info("[MVP Spotify 이미지 요청]", { url });
+    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const body = response.ok ? await response.json() : null;
+    console.info("[MVP Spotify 이미지 응답]", { status: response.status, body });
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("Retry-After"));
+      spotifyPausedUntil = Date.now() + (seconds > 0 ? seconds * 1000 : 60000);
+      entry.expiresAt = spotifyPausedUntil;
+    }
+    return body?.thumbnail_url ? { image: body.thumbnail_url, spotifyUrl } : null;
+  }).catch((error) => {
+    console.warn("[MVP Spotify 이미지 조회 실패]", error.message);
+    return null;
+  }).finally(() => {
+    if (entry.expiresAt === Infinity) entry.expiresAt = Date.now() + ARTIST_PHOTO_TTL_MS;
+    for (const [id, photo] of artistPhotos) {
+      if (photo.expiresAt <= Date.now()) artistPhotos.delete(id);
+    }
+  });
+  artistPhotos.set(mbid, entry);
+  artistPhotoQueue = entry.promise;
+  return entry.promise;
+}
+
+function useArtistPhoto(mbid) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    if (!mbid) return;
+    let active = true;
+    loadArtistPhoto(mbid).then((photo) => {
+      if (active) setResult({ mbid, photo });
+    });
+    return () => { active = false; };
+  }, [mbid]);
+  return result?.mbid === mbid ? result?.photo : null;
+}
 
 function duration(ms) {
   if (ms == null) return "–";
@@ -67,12 +125,17 @@ function Artwork({ src, type }) {
   </span>;
 }
 
+function RowArtwork({ item }) {
+  const photo = useArtistPhoto(item.photoMbid);
+  return <Artwork src={photo?.image || item.image} type={item.type} />;
+}
+
 function Rows({ items, onOpen }) {
   return <ul className="rows">{items.map((item) => (
     <li key={item.id}>
       <a className="row" href={href(item.type, item.id, item.artistId)}
         onClick={() => onOpen(item.type, item.data, item.artistId)}>
-        <Artwork src={item.image} type={item.type} />
+        <RowArtwork item={item} />
         <span className="row-text"><strong>{item.title}</strong>{item.meta && <small>{item.meta}</small>}</span>
         <span className="arrow" aria-hidden="true">↗</span>
       </a>
@@ -125,15 +188,17 @@ function SearchSection({ type, query, active, onSelect, onOpen, request }) {
   const exact = (item) => [item.name, item.title, ...(item.aliases ?? []).map((alias) => alias.name)]
     .some((value) => normalize(value) === normalize(query));
   const sorted = [...results].sort((a, b) => Number(exact(b)) - Number(exact(a)));
-  const visible = active === "all" ? sorted.slice(0, 5) : sorted;
+  const visible = active === "all" ? sorted.slice(0, ARTIST_PHOTO_LIMIT) : sorted;
   return <Section title={config.label} action={active === "all" && results.length > 5
     ? <button className="text-button" onClick={() => onSelect(type)}>더보기 <span aria-hidden="true">→</span></button>
     : null}>
-    <Status request={request}>{() => visible.length ? <Rows onOpen={onOpen} items={visible.map((item) => {
+    <Status request={request}>{() => visible.length ? <Rows onOpen={onOpen} items={visible.map((item, index) => {
       if (type === "albums") return albumRow(item);
       return {
         id: item.id, type, title: item.name || item.title,
         data: item,
+        photoMbid: type === "artists" && index < ARTIST_PHOTO_LIMIT ? item.id : undefined,
+        image: type === "artists" ? artistImage(item) : undefined,
         meta: type === "artists" ? [item.country, item.disambiguation].filter(Boolean).join(" · ")
           : [creditsText(item), item.disambiguation, item.length != null && duration(item.length)].filter(Boolean).join(" · "),
       };
@@ -169,11 +234,13 @@ function SearchResults({ query, active, setActive, onOpen }) {
 }
 
 function ArtistPage({ id, data, onOpen }) {
+  const photo = useArtistPhoto(id);
   const albums = useApi(artistPath(id) + "/release-groups/summary");
   const [albumType, setAlbumType] = useState("all");
   const [allAlbums, setAllAlbums] = useState(false);
   return <>
-      <Details type="artists" title={data.name} image={artistImage(data)}>
+      <Details type="artists" title={data.name} image={photo?.image || artistImage(data)}
+        source={photo ? { label: "Spotify", url: photo.spotifyUrl } : null}>
         {data.disambiguation && <p>{data.disambiguation}</p>}
         <Facts fields={[
           ["별칭", [...new Set((data.aliases ?? []).map((alias) => alias.name).filter((name) => name && name !== data.name))].join(" · ")],

@@ -416,4 +416,28 @@ public class ArtistApiService {
         }
         return summaries;
     }
+
+    public Map<String, String> getSpotifyLink(UUID mbid) {
+        Map<?, ?> artist = getCachedResponse(
+                "artist-url-rels:" + mbid,
+                "/artist/" + mbid,
+                "inc",
+                "url-rels",
+                0
+        );
+
+        if (artist.get("relations") instanceof List<?> relations) {
+            for (Object item : relations) {
+                if (item instanceof Map<?, ?> relation
+                        && relation.get("url") instanceof Map<?, ?> url
+                        && url.get("resource") instanceof String link
+                        && link.matches("https://open\\.spotify\\.com/artist/[A-Za-z0-9]{22}/?")) {
+                    return Map.of("spotifyUrl", link);
+                }
+            }
+        }
+
+        // 이 아티스트의 Spotify 링크가 MusicBrainz에 등록되어 있지 않다.
+        return Map.of();
+    }
 }
