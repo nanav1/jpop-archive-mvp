@@ -159,7 +159,7 @@ function Details({ type, title, image, children, source }) {
   return <section className="detail">
     <Artwork type={type} src={image} />
     <div><p className="eyebrow">{screens[type]} 상세</p><h1>{title}</h1>{children}
-      {source && <a className="source" href={source.url} target="_blank" rel="noreferrer">{source.label} 원문 ↗</a>}
+      {source && <a className="source" href={source.url} target="_blank" rel="noreferrer">{source.label} ↗</a>}
     </div>
   </section>;
 }
@@ -240,7 +240,7 @@ function ArtistPage({ id, data, onOpen }) {
   const [allAlbums, setAllAlbums] = useState(false);
   return <>
       <Details type="artists" title={data.name} image={photo?.image || artistImage(data)}
-        source={photo ? { label: "Spotify", url: photo.spotifyUrl } : null}>
+        source={photo ? { label: "스포티파이", url: photo.spotifyUrl } : null}>
         {data.disambiguation && <p>{data.disambiguation}</p>}
         <Facts fields={[
           ["별칭", [...new Set((data.aliases ?? []).map((alias) => alias.name).filter((name) => name && name !== data.name))].join(" · ")],
@@ -381,7 +381,7 @@ function ConcertPage({ data: show, onOpen }) {
   const date = eventDate(show.eventDate);
   return <>
       <Details type="concerts" title={eventTitle(show)} image={show.image}
-        source={show.url ? { label: "setlist.fm", url: show.url } : null}>
+        source={show.url ? { label: "setlist.fm 원문", url: show.url } : null}>
         {show.artist?.mbid && <p className="byline"><a href={href("artists", show.artist.mbid)}
           onClick={() => onOpen("artists", { id: show.artist.mbid, name: show.artist.name })}>{show.artist.name}</a></p>}
         <Facts fields={[["공연일", date], ["장소", venue(show)], ["상태", date && (date < today ? "종료" : date > today ? "개최 예정" : "오늘")]]} />
