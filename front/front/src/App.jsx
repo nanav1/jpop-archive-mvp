@@ -3,9 +3,13 @@ import { getJson, useApi } from "./api";
 import "./App.css";
 
 const searchTypes = {
-  artists: { label: "아티스트", field: "artists" },
-  albums: { label: "앨범", field: "release-groups" },
-  tracks: { label: "곡", field: "recordings" },
+  artists: { label: "아티스트", field: "artists", path: "/api/artists" },
+  tracks: { label: "곡 명", field: "recordings", path: "/api/recordings" },
+  albums: { label: "앨범", field: "release-groups", path: "/api/search" },
+};
+const searchTypeFrom = (params) => {
+  const type = params.get("type");
+  return Object.hasOwn(searchTypes, type) ? type : "artists";
 };
 const screens = { artists: "아티스트", albums: "앨범", tracks: "곡", concerts: "공연" };
 const normalize = (value) => (value ?? "").normalize("NFKC").toLowerCase().replace(/\s+/g, "");
@@ -178,21 +182,20 @@ function albumRow(album) {
   };
 }
 
-function SearchSection({ type, query, active, onSelect, onOpen, request }) {
+function SearchResults({ type, query, onOpen }) {
   const config = searchTypes[type];
-  if (active !== "all" && active !== type) return null;
-  const results = request.data?.[config.field] ?? [];
-  if (active === "all" && request.data && !results.length) return null;
+  const request = useApi(`${config.path}?${new URLSearchParams({ query })}`);
+  // 앨범은 기존 통합검색 응답에서 앨범 결과만 꺼낸다.
+  const section = request.data?.albums;
+  const shown = type === "albums" && request.data ? { ...section, retry: request.retry } : request;
+  const results = shown.data?.[config.field] ?? [];
 
   // 원래 검색어와 정확히 일치하는 이름·별칭을 앞에 놓고, 그 외에는 API 순서를 유지한다.
   const exact = (item) => [item.name, item.title, ...(item.aliases ?? []).map((alias) => alias.name)]
     .some((value) => normalize(value) === normalize(query));
   const sorted = [...results].sort((a, b) => Number(exact(b)) - Number(exact(a)));
-  const visible = active === "all" ? sorted.slice(0, ARTIST_PHOTO_LIMIT) : sorted;
-  return <Section title={config.label} action={active === "all" && results.length > 5
-    ? <button className="text-button" onClick={() => onSelect(type)}>더보기 <span aria-hidden="true">→</span></button>
-    : null}>
-    <Status request={request}>{() => visible.length ? <Rows onOpen={onOpen} items={visible.map((item, index) => {
+  return <Section title={config.label}>
+    <Status request={shown}>{() => sorted.length ? <Rows onOpen={onOpen} items={sorted.map((item, index) => {
       if (type === "albums") return albumRow(item);
       return {
         id: item.id, type, title: item.name || item.title,
@@ -204,33 +207,6 @@ function SearchSection({ type, query, active, onSelect, onOpen, request }) {
       };
     })} /> : <p className="notice">검색 결과가 없습니다.</p>}</Status>
   </Section>;
-}
-
-function SearchPage({ query, onOpen }) {
-  const [active, setActive] = useState("all");
-  return <>
-    {query && <div className="page-heading"><p>“{query}” 검색 결과</p></div>}
-    {query && <SearchResults query={query} active={active} setActive={setActive} onOpen={onOpen} />}
-  </>;
-}
-
-function SearchResults({ query, active, setActive, onOpen }) {
-  // 탭을 바꿔도 같은 통합 응답을 사용하므로 검색을 다시 요청하지 않는다.
-  const request = useApi(`/api/search?${new URLSearchParams({ query })}`);
-  const empty = Object.entries(searchTypes).every(([type, config]) =>
-    request.data?.[type]?.data && !request.data[type].data[config.field]?.length);
-  return <>
-    <div className="tabs" role="group" aria-label="검색 유형">
-      {Object.entries({ all: "전체", ...screens }).filter(([value]) => value !== "concerts").map(([value, label]) => (
-        <button key={value} aria-pressed={active === value} onClick={() => setActive(value)}>{label}</button>
-      ))}
-    </div>
-    <Status request={request}>{(sections) => active === "all" && empty
-      ? <p className="notice">검색 결과가 없습니다.</p>
-      : Object.keys(searchTypes).map((type) => <SearchSection key={type} type={type}
-        query={query} active={active} onSelect={setActive} onOpen={onOpen}
-        request={{ ...sections[type], retry: request.retry }} />)}</Status>
-  </>;
 }
 
 function ArtistPage({ id, data, onOpen }) {
@@ -397,14 +373,19 @@ function App() {
   const [route, queryString = ""] = hash.split("?");
   const [, screen, id, artistId] = route.slice(1).split("/");
   const detail = id && details[href(screen, id, artistId)];
-  const query = new URLSearchParams(queryString).get("q") ?? "";
+  const params = new URLSearchParams(queryString);
+  const query = params.get("q") ?? "";
+  const type = searchTypeFrom(params);
   const [input, setInput] = useState(query);
+  const [inputType, setInputType] = useState(type);
   useEffect(() => {
     const navigate = () => {
       const next = window.location.hash;
       setHash(next);
       if (next.startsWith("#/search")) {
-        setInput(new URLSearchParams(next.split("?")[1]).get("q") ?? "");
+        const searchParams = new URLSearchParams(next.split("?")[1]);
+        setInput(searchParams.get("q") ?? "");
+        setInputType(searchTypeFrom(searchParams));
       }
       window.scrollTo(0, 0);
     };
@@ -416,8 +397,8 @@ function App() {
     event.preventDefault();
     const trimmed = input.trim();
     if (!trimmed) return;
-    console.info("[MVP 검색 입력]", { original: input, query: trimmed });
-    const next = `#/search?${new URLSearchParams({ q: trimmed })}`;
+    console.info("[MVP 검색 입력]", { original: input, query: trimmed, type: inputType });
+    const next = `#/search?${new URLSearchParams({ q: trimmed, type: inputType })}`;
     if (window.location.hash === next) setSearchVersion((value) => value + 1);
     else window.location.assign(next);
   }
@@ -437,6 +418,9 @@ function App() {
   const Page = Object.hasOwn(pages, screen) ? pages[screen] : null;
   return <main>
       <form className="search-form" onSubmit={search} role="search">
+        <select aria-label="검색 유형" value={inputType} onChange={(event) => setInputType(event.target.value)}>
+          {Object.entries(searchTypes).map(([value, config]) => <option key={value} value={value}>{config.label}</option>)}
+        </select>
         <input type="search" aria-label="아티스트, 앨범, 곡 검색" placeholder="아티스트, 앨범, 곡 검색"
           value={input} onChange={(event) => setInput(event.target.value)} required />
         <button className="search-button" type="submit">검색</button>
@@ -448,7 +432,10 @@ function App() {
           </nav>
           <Page key={route} id={id} data={detail} onOpen={rememberDetail} />
         </>
-        : !screen || screen === "search" ? <SearchPage key={`${query}:${searchVersion}`} query={query} onOpen={rememberDetail} />
+        : !screen || screen === "search" ? query && <>
+          <div className="page-heading"><p>“{query}” 검색 결과</p></div>
+          <SearchResults key={`${type}:${query}:${searchVersion}`} type={type} query={query} onOpen={rememberDetail} />
+        </>
         : <p className="notice">페이지를 찾을 수 없습니다.</p>}
   </main>;
 }
