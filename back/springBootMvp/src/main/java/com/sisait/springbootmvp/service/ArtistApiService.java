@@ -437,7 +437,6 @@ public class ArtistApiService {
             }
         }
 
-        // 이 아티스트의 Spotify 링크가 MusicBrainz에 등록되어 있지 않다.
         return Map.of();
     }
 }
